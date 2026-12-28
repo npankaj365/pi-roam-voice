@@ -18,6 +18,11 @@
 //   started is held and sent joined with it: one dictation is one message, never stopping the run of its own first
 //   half.
 //
+// - On speakers, what is heard while the agent's speech plays is taken for that speech unless it is a stop command:
+//   Safari's echo canceller lets bursts of it through, and recognition hears them as a word or two (too short for
+//   `isEcho`) or as other words. Such an utterance ends with the speech, so an answer given right after starts afresh.
+//   With headphones there is no echo, and any words interrupt.
+//
 // A service without interim transcripts interrupts at the final (after the utterance), by the same rule.
 import { isStopCommand } from "./speech-text.ts";
 import { voiceMessage } from "./transcripts.ts";
@@ -33,6 +38,8 @@ export type InterruptionState = {
 	 * room decodes an utterance after it ended).
 	 */
 	echoing?: boolean;
+	/** The agent's speech plays through speakers now (or an output not known to be headphones). */
+	aloud?: boolean;
 	chatMode: boolean;
 	agentName: string | undefined;
 	/** What the agent said lately (its latest answers' text), to tell an echo from the speaker's words. */
@@ -116,12 +123,21 @@ export function isEcho(text: string, said: readonly string[]): boolean {
 }
 
 /** One utterance the room reported (`speech_start`) and has not finished (`final`): what it did already, once each. */
-type Utterance = { candidate: boolean; cut: boolean; stopped: boolean; overlapped: boolean };
+type Utterance = {
+	candidate: boolean;
+	cut: boolean;
+	stopped: boolean;
+	overlapped: boolean;
+	/** It began while the agent's speech played on speakers: only a stop command counts. */
+	aloud: boolean;
+	/** The room heard its end; its final is on the way. */
+	ended: boolean;
+};
 
 export class Interruption {
 	readonly #deps: InterruptionDeps;
 	/** A barge-in trigger the room has not reported speech for yet: when it fired. */
-	#candidate: { at: number } | undefined;
+	#candidate: { at: number; aloud: boolean } | undefined;
 	/** Utterances started and not yet final, oldest first. */
 	readonly #utterances: Utterance[] = [];
 	/** Finals held for the utterance that followed them without a pause (with whether they stopped the run). */
@@ -140,7 +156,7 @@ export class Interruption {
 	/** The barge-in detector fired: its stream starts, nothing is interrupted yet. */
 	trigger(): void {
 		if (this.#candidate) return;
-		this.#candidate = { at: this.#now() };
+		this.#candidate = { at: this.#now(), aloud: this.#deps.state().aloud === true };
 		this.#deps.log("barge-in candidate: streaming, waiting for words");
 	}
 
@@ -153,8 +169,33 @@ export class Interruption {
 			stopped: false,
 			// It began while the agent's speech played (or its echo could still be in the room).
 			overlapped: state.speaking || state.echoing === true,
+			aloud: state.aloud === true || this.#candidate?.aloud === true,
+			ended: false,
 		});
 		this.#candidate = undefined;
+	}
+
+	/** The room heard the end of the utterance in progress. */
+	speechEnd(): void {
+		const current = this.#utterances.find(({ ended }) => !ended);
+		if (current) current.ended = true;
+	}
+
+	/**
+	 * The agent's speech stopped playing: an utterance it was heard in ends with it. Answers whether one was in progress
+	 * (the stream was dropped).
+	 */
+	agentSilent(): boolean {
+		const all = this.#utterances;
+		// A stop on its way is the person's: it goes on.
+		if (all.some(({ cut, stopped }) => cut || stopped)) return false;
+		if (this.#candidate?.aloud !== true && !all.some(({ aloud, ended }) => aloud && !ended)) return false;
+		// Also those that ended: the room forgets their finals with the stream.
+		all.splice(0, all.length, ...all.filter(({ aloud }) => !aloud));
+		this.#candidate = undefined;
+		this.#deps.log("the agent's speech ended: what was heard with it is dropped");
+		this.#deps.dropStream();
+		return true;
 	}
 
 	/** Called with each microphone frame: a candidate the room never heard as speech is dropped. */
@@ -180,7 +221,14 @@ export class Interruption {
 	 * if its interim transcripts did not. Held when the next utterance already started.
 	 */
 	final(text: string): { text: string | undefined; stopped: boolean } {
-		const utterance = this.#utterances.shift() ?? { candidate: false, cut: false, stopped: false, overlapped: false };
+		const utterance = this.#utterances.shift() ?? {
+			candidate: false,
+			cut: false,
+			stopped: false,
+			overlapped: false,
+			aloud: false,
+			ended: true,
+		};
 		const words = meaningful(text) && (utterance.cut || utterance.stopped || !this.#echo(text, utterance));
 		if (words) this.#consider(text, utterance);
 		else if (utterance.candidate) this.#drop(text.trim() ? "no words, or the agent's own" : "nothing recognized");
@@ -232,9 +280,10 @@ export class Interruption {
 
 	/**
 	 * Words heard while the agent speaks or a moment after (or in an utterance that overlapped its speech, or from a
-	 * barge-in candidate) that are mostly the agent's own.
+	 * barge-in candidate) that are mostly the agent's own; on speakers, any words heard over its speech but a stop.
 	 */
 	#echo(text: string, utterance: Utterance): boolean {
+		if (utterance.aloud) return !isStopCommand(text);
 		const state = this.#deps.state();
 		const near = state.speaking || state.echoing === true || utterance.candidate || utterance.overlapped;
 		return near && isEcho(text, state.said());

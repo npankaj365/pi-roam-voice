@@ -1,3 +1,10 @@
+## Unreleased (this fork)
+
+### Fixed
+
+- On speakers the agent no longer answers its own voice: while it speaks, only a stop command interrupts it. With
+  headphones, any words still do.
+
 ## [0.2.1]
 
 ### Fixed

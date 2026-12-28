@@ -238,6 +238,7 @@ export class VoiceEngine {
 				busy: this.#busy,
 				speaking: this.#speaking(),
 				echoing: this.#speaking() || Date.now() - this.#spokeAt < ECHO_TAIL_MS,
+				aloud: this.#echoCancellation && this.#playback.speaking,
 				chatMode: chat?.chatMode ?? false,
 				agentName: chat?.agentName,
 				said: () => this.#recentAnswers(),
@@ -295,9 +296,11 @@ export class VoiceEngine {
 		setMicInputBlockedUntil: (time) => {
 			this.#ignoreMicUntil = time;
 		},
-		onSpeakingChange: () => {
+		onSpeakingChange: (speaking) => {
 			// Speech starting or ending: its echo may still be heard for a moment after.
 			this.#spokeAt = Date.now();
+			// The room was told to forget the utterance: no end of it comes.
+			if (!speaking && this.#interruption.agentSilent()) this.#userSpeaking = false;
 			this.#update();
 		},
 		onPlaybackAudio: (samples, sampleRate) => this.#bargeInDetector.handlePlaybackAudio(samples, sampleRate),
@@ -799,6 +802,7 @@ export class VoiceEngine {
 		} else if (event.type === "speech_end") {
 			// The next utterance may start before this one's final arrives: speaking follows the VAD, not the finals.
 			this.#log("speech_end");
+			this.#interruption.speechEnd();
 			this.#userSpeaking = false;
 		} else if (event.type === "interim") {
 			this.#log(`interim: ${event.text.length} chars, decoded in ${event.ms} ms`);

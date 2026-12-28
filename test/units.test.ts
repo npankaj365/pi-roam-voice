@@ -154,6 +154,89 @@ describe("the agent's echo", () => {
 	});
 });
 
+describe("the agent's speech on speakers", () => {
+	const said = ["Good evening, Pankaj.", "What moved today?"];
+	const open = () => {
+		const now = { speaking: true, aloud: true };
+		const did: string[] = [];
+		const interruption = new Interruption({
+			state: () => ({ ...now, busy: false, echoing: true, chatMode: false, agentName: undefined, said: () => said }),
+			cutSpeech: () => did.push("cut"),
+			stopRun: () => did.push("stop"),
+			dropStream: () => did.push("drop"),
+			log: () => {},
+		});
+		return { now, did, interruption };
+	};
+	const NOTHING = { text: undefined, stopped: false };
+
+	it("never answers itself: neither a fragment of its words nor what recognition made of them", () => {
+		for (const heard of ["Good evening.", "Could even bank a", "What moved two days ago in the bank?"]) {
+			const { did, interruption } = open();
+			interruption.trigger();
+			interruption.speechStart();
+			interruption.interim(heard);
+			interruption.speechEnd();
+			assert.deepEqual(interruption.final(heard), NOTHING, heard);
+			assert.deepEqual(did, ["drop"], heard);
+		}
+	});
+
+	it("still stops at a stop, sent as one", () => {
+		const { did, interruption } = open();
+		interruption.trigger();
+		interruption.speechStart();
+		interruption.interim("Stop.");
+		assert.deepEqual(did, ["cut"]);
+		assert.equal(interruption.agentSilent(), false, "the stop's own utterance goes on");
+		assert.equal(interruption.final("Stop.").text, "Stop.");
+	});
+
+	it("takes the answer given right after its speech, whose echo was still open", () => {
+		const { now, did, interruption } = open();
+		interruption.trigger();
+		interruption.speechStart();
+		now.speaking = now.aloud = false;
+		assert.equal(interruption.agentSilent(), true);
+		assert.deepEqual(did, ["drop"]);
+		interruption.speechStart();
+		assert.equal(interruption.final("Good evening.").text, "Good evening.");
+	});
+
+	it("drops a final still on its way when the speech ends", () => {
+		const { now, interruption } = open();
+		interruption.speechStart();
+		interruption.speechEnd();
+		now.speaking = now.aloud = false;
+		assert.equal(interruption.agentSilent(), false);
+		interruption.speechStart();
+		assert.deepEqual(interruption.final("Good evening."), NOTHING);
+		assert.equal(interruption.final("The proposal moved.").text, "The proposal moved.");
+	});
+
+	it("keeps the next sentence when an ended echo and an open one go together", () => {
+		const { now, interruption } = open();
+		interruption.speechStart();
+		interruption.speechEnd();
+		interruption.speechStart();
+		now.speaking = now.aloud = false;
+		// The room forgets both: neither gets a final.
+		assert.equal(interruption.agentSilent(), true);
+		interruption.speechStart();
+		assert.equal(interruption.final("The proposal moved.").text, "The proposal moved.");
+	});
+
+	it("lets any words interrupt with headphones", () => {
+		const { now, did, interruption } = open();
+		now.aloud = false;
+		interruption.trigger();
+		interruption.speechStart();
+		interruption.interim("Wait, not that");
+		assert.deepEqual(did, ["cut"]);
+		assert.equal(interruption.final("Wait, not that").text, "Wait, not that");
+	});
+});
+
 describe("the speech server's files a source install fetches", () => {
 	it("are named for every system, each at a commit, by length and sha256", () => {
 		const systems = ["linux", "darwin", "win32"].flatMap((platform) =>

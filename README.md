@@ -1,5 +1,39 @@
 # Voice mode
 
+> **This is a fork of [badlogic/pi-roam-voice](https://github.com/badlogic/pi-roam-voice) by Mario Zechner.** The
+> plugin, its speech server and nearly all of this README are his work. This fork changes one thing, described below.
+> Unless you have the same problem, use the original.
+
+## Why this fork exists
+
+On a MacBook's built-in speakers, in the Pi Roam Mac app, the agent heard its own voice, took it for the person, and
+answered itself.
+
+**What went wrong.** The app's echo cancelling was on, but short bursts of the agent's speech still reached the
+microphone. The original drops what it hears if most of the words are the agent's own (`isEcho`), but it leaves anything
+under three words alone, so that a person's short replies ("yes", "no, stop") still count. A short burst of its own voice
+therefore passed as a person talking: it cut the answer off, was sent as a message, and got a reply.
+
+**What changed.** While the agent speaks on speakers, or on an output not known to be headphones:
+
+- Only a stop command ("stop", "be quiet", "never mind") interrupts it. Anything else heard then is dropped, never sent.
+- What was being heard ends when the agent's speech ends, so an answer given right after starts fresh.
+- A tap on the orb still stops the reading.
+
+With headphones nothing changes: there is no echo, and any words interrupt, as in the original.
+
+**The cost.** On speakers you can't talk over an answer except to stop it, and words spoken before it finishes are lost.
+
+The change is in `voice/interruption.ts` and `voice/engine.ts`, with tests in `test/units.test.ts` ("the agent's speech
+on speakers"). It is based on the original's 0.2.1 (`3f6ba0f`). To install this fork, use its address in place of the
+original's, and remove the original first: two plugins can't have the same name.
+
+```text
+https://github.com/npankaj365/pi-roam-voice
+```
+
+## What it does
+
 Talk to a session's agent by voice, as in p2: a microphone beside Send in every session's composer streams your
 speech to a speech service, each finished utterance is sent as your message, and the agent's answers are read aloud
 sentence by sentence as they stream. Talking over an answer stops it; saying "stop" also stops the agent's run. While
@@ -11,7 +45,8 @@ voice mode is on, the conversation's prompt asks for short spoken answers.
   The microphone becomes an orb: listening (breathing), hearing you (green), the agent working (spinning amber),
   preparing speech (faint violet), speaking (violet). It pulses with the sound. Nothing shows under the composer while
   voice mode works; an error shows there in plain words until it is fixed.
-- **Talk.** Each pause sends what you said as your message. Talk over an answer to stop it; say "stop" (or "be
+- **Talk.** Each pause sends what you said as your message. With headphones, talk over an answer to stop it (on
+  speakers only "stop" and a tap do, so the agent doesn't hear itself); say "stop" (or "be
   quiet", "never mind") to stop the agent too.
 - **Tap the orb** while an answer is read to stop the reading; tap it again to turn voice mode off. The small
   microphone beside it mutes you while keeping voice mode on.
